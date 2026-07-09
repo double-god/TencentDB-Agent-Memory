@@ -183,39 +183,31 @@ async function performAutoRecallInner(params: {
     return undefined;
   }
 
-  // Split recall context into stable and dynamic parts to optimize prompt caching.
-  //
-  // appendSystemContext (system prompt end — stable, cacheable):
-  //   persona, scene navigation, memory tools guide
-  //   These change infrequently; when content is identical across turns,
-  //   providers with prompt caching (Anthropic/OpenAI) can cache this region.
-  //
-  // prependContext (user prompt prefix — dynamic, per-turn):
-  //   L1 relevant memories — different every turn, moved out of system prompt
-  //   so it doesn't bust the system prompt cache.
-  const stableParts: string[] = [];
+  // Split recall context into physically separate stable/dynamic payloads.
+  // The host is responsible for placing them around its cache boundary.
+  const appendSystemParts: string[] = [];
   if (personaContent) {
-    stableParts.push(`<user-persona>\n${personaContent}\n</user-persona>`);
+    appendSystemParts.push(`<user-persona>\n${personaContent}\n</user-persona>`);
   }
   if (sceneNavigation) {
-    stableParts.push(`<scene-navigation>\n${sceneNavigation}\n</scene-navigation>`);
+    appendSystemParts.push(`<scene-navigation>\n${sceneNavigation}\n</scene-navigation>`);
   }
 
-  // Dynamic part: L1 relevant memories (changes every turn) → prependContext (user prompt)
+  // Dynamic part: only turn-specific recalled L1 memories.
   let prependContext: string | undefined;
   if (memoryLines.length > 0) {
     prependContext =
       `<relevant-memories>\n以下是当前对话召回的相关记忆，不代表当前任务进程，仅作为参考：\n\n${memoryLines.join(RECALL_LINE_SEPARATOR)}\n</relevant-memories>`;
   }
 
-  // Append memory tools usage guide to the stable part so the agent knows
-  // how to actively retrieve deeper context when the injected snippets
-  // are not enough. This is static content and benefits from caching.
-  if (stableParts.length > 0 || prependContext) {
-    stableParts.push(MEMORY_TOOLS_GUIDE);
+  // Stable part: persona / scene navigation / tools guide.
+  if (appendSystemParts.length > 0 || prependContext) {
+    appendSystemParts.push(MEMORY_TOOLS_GUIDE);
   }
 
-  const appendSystemContext = stableParts.length > 0 ? stableParts.join("\n\n") : undefined;
+  const appendSystemContext = appendSystemParts.length > 0
+    ? appendSystemParts.join("\n\n")
+    : undefined;
 
   const totalMs = performance.now() - tRecallStart;
   logger?.info(
@@ -374,9 +366,10 @@ async function searchMemories(
     // Hybrid: if the store natively supports hybrid search (e.g. TCVDB does
     // server-side dense + sparse + RRF in a single API call), short-circuit
     // to avoid a redundant second HTTP request and a wasted local embed().
-    if (vectorStore?.getCapabilities().nativeHybridSearch) {
+    const searchL1Hybrid = vectorStore?.searchL1Hybrid;
+    if (vectorStore?.getCapabilities().nativeHybridSearch && searchL1Hybrid) {
       const tNative = performance.now();
-      const results = await vectorStore.searchL1Hybrid({ query: cleanText, topK: maxResults });
+      const results = await searchL1Hybrid.call(vectorStore, { query: cleanText, topK: maxResults });
       const nativeMs = performance.now() - tNative;
       logger?.debug?.(`${TAG} [hybrid-native] Single-call hybrid: ${results.length} results in ${nativeMs.toFixed(0)}ms`);
       const lines = results.map((r) => formatMemoryLine(vectorResultToFormatable(r)));
