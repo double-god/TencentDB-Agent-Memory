@@ -286,6 +286,10 @@ export interface IMemoryStore {
   // ── L0 Read ──────────────────────────────────────────────
 
   countL0(): MaybePromise<number>;
+  countL0Conversations(): MaybePromise<number>;
+  countL0ConversationsExact?(): MaybePromise<number>;
+  countL1Exact?(): MaybePromise<number>;
+  hasL0Conversation?(sessionKey: string, sessionId?: string): MaybePromise<boolean>;
   queryL0ForL1(sessionKey: string, afterRecordedAtMs?: number, limit?: number): MaybePromise<L0QueryRow[]>;
   queryL0GroupedBySessionId(sessionKey: string, afterRecordedAtMs?: number, limit?: number): MaybePromise<L0SessionGroup[]>;
   getAllL0Texts(): MaybePromise<Array<{ record_id: string; message_text: string; recorded_at: string }>>;

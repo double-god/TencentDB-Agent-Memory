@@ -127,13 +127,27 @@ export async function performAutoCapture(params: {
           originalUserMessageCount,
         });
 
+        let isNewConversation = false;
+        if (filteredMessages.length > 0 && afterTimestamp === 0 && vectorStore) {
+          try {
+            if (vectorStore.hasL0Conversation) {
+              const hasConversation = await Promise.resolve(
+                vectorStore.hasL0Conversation(sessionKey, sessionId),
+              );
+              isNewConversation = !hasConversation;
+            }
+          } catch {
+            isNewConversation = false;
+          }
+        }
+
         if (filteredMessages.length === 0) {
           return null; // Nothing captured — cursor stays unchanged
         }
 
         logger?.debug?.(`${TAG} L0 recorded: ${filteredMessages.length} messages for session ${sessionKey}`);
         const maxTs = Math.max(...filteredMessages.map((m) => m.timestamp));
-        return { maxTimestamp: maxTs, messageCount: filteredMessages.length };
+        return { maxTimestamp: maxTs, messageCount: filteredMessages.length, isNewConversation };
       },
     );
   } catch (err) {

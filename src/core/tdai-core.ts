@@ -48,6 +48,7 @@ import {
 } from "../utils/pipeline-factory.js";
 import { MemoryPipelineManager } from "../utils/pipeline-manager.js";
 import { CheckpointManager } from "../utils/checkpoint.js";
+import { recalibrateCheckpointFromData } from "../utils/checkpoint-recalibration.js";
 import { SessionFilter } from "../utils/session-filter.js";
 import { StandaloneLLMRunnerFactory } from "../adapters/standalone/llm-runner.js";
 
@@ -144,20 +145,24 @@ export class TdaiCore {
     this.logger.debug?.(`${TAG} Initializing TDAI Core: dataDir=${this.dataDir}`);
     initDataDirectories(this.dataDir);
 
-    // Initialize stores (async)
+    // Initialize stores and recalibrate checkpoint before any capture can start.
     this.storeReady = this.initStores();
+    await this.storeReady.catch(() => {});
+    try {
+      await recalibrateCheckpointFromData({
+        dataDir: this.dataDir,
+        vectorStore: this.vectorStore,
+        logger: this.logger,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `${TAG} Startup checkpoint recalibration failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
-    // Create pipeline manager (sync — does not need store)
     if (this.cfg.extraction.enabled) {
       this.scheduler = createPipelineManager(this.cfg, this.logger, this.sessionFilter);
-      // Wire runners after store is ready (or after store init fails — runners
-      // still work in degraded mode with JSONL fallback and no embedding)
-      this.storeReady
-        .then(() => this.wirePipelineRunners())
-        .catch((err) => {
-          this.logger.error(`${TAG} Store init failed; wiring pipeline runners in degraded mode: ${err instanceof Error ? err.message : String(err)}`);
-          this.wirePipelineRunners();
-        });
+      this.wirePipelineRunners();
     }
 
     this.logger.debug?.(`${TAG} TDAI Core initialized`);

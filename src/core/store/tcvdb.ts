@@ -557,12 +557,20 @@ export class TcvdbMemoryStore implements IMemoryStore {
 
   async countL1(): Promise<number> {
     try {
+      return await this.countL1Exact();
+    } catch (err) {
+      this.logger?.warn(`${TAG} [L1-count] FAILED: ${err instanceof Error ? err.message : String(err)}`);
+      return 0;
+    }
+  }
+
+  async countL1Exact(): Promise<number> {
+    try {
       await this._ensureInit();
       if (this.degraded) return 0;
       return await this.client.count(this.l1Collection);
     } catch (err) {
-      this.logger?.warn(`${TAG} [L1-count] FAILED: ${err instanceof Error ? err.message : String(err)}`);
-      return 0;
+      throw err;
     }
   }
 
@@ -865,6 +873,59 @@ export class TcvdbMemoryStore implements IMemoryStore {
     } catch (err) {
       this.logger?.warn(`${TAG} [L0-count] FAILED: ${err instanceof Error ? err.message : String(err)}`);
       return 0;
+    }
+  }
+
+  async countL0Conversations(): Promise<number> {
+    try {
+      return await this.countL0ConversationsExact();
+    } catch (err) {
+      this.logger?.warn(`${TAG} [L0-conversation-count] FAILED: ${err instanceof Error ? err.message : String(err)}`);
+      return 0;
+    }
+  }
+
+  async countL0ConversationsExact(): Promise<number> {
+    try {
+      await this._ensureInit();
+      if (this.degraded) return 0;
+
+      const docs = await this._queryAllDocs(
+        this.l0Collection,
+        undefined,
+        ["session_key", "session_id"],
+      );
+
+      const keys = new Set<string>();
+      for (const doc of docs) {
+        const sessionId = String(doc.session_id ?? "").trim();
+        const sessionKey = String(doc.session_key ?? "").trim();
+        const key = sessionId || sessionKey;
+        if (key) keys.add(key);
+      }
+      return keys.size;
+    } catch (err) {
+      throw err;
+    }
+  }
+
+  async hasL0Conversation(sessionKey: string, sessionId?: string): Promise<boolean> {
+    try {
+      await this._ensureInit();
+      if (this.degraded) return false;
+
+      const key = (sessionId && sessionId.trim()) || sessionKey.trim();
+      if (!key) return false;
+      const filter = `session_key = ${JSON.stringify(sessionKey)} and session_id = ${JSON.stringify(sessionId ?? "")}`;
+      const docs = await this._queryAllDocs(this.l0Collection, filter, ["session_key", "session_id"]);
+      return docs.some((doc) => {
+        const sessionIdValue = String(doc.session_id ?? "").trim();
+        const sessionKeyValue = String(doc.session_key ?? "").trim();
+        return (sessionIdValue || sessionKeyValue) === key;
+      });
+    } catch (err) {
+      this.logger?.warn(`${TAG} [L0-hasConversation] FAILED: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
   }
 

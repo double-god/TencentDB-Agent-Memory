@@ -2,6 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { IMemoryStore } from "../core/store/types.js";
+import { CheckpointManager } from "./checkpoint.js";
+import { getActualCheckpointCounts } from "./checkpoint-recalibration.js";
 import { ManagedTimer } from "./managed-timer.js";
 import type { Logger } from "../core/types.js";
 import { formatLocalDateTime, startOfLocalDay } from "./time.js";
@@ -107,6 +109,7 @@ export class LocalMemoryCleaner {
 
     if (this.vectorStore) {
       const vectorStore = this.vectorStore;
+      const checkpoint = new CheckpointManager(this.opts.baseDir, this.opts.logger);
       const cutoffIso = new Date(cutoffMs).toISOString();
       const startMs = Date.now();
 
@@ -163,6 +166,32 @@ export class LocalMemoryCleaner {
 
       if (removedL1 > 0 || removedL0 > 0) {
         total.changedFiles += 1;
+      }
+
+      if (removedL1 > 0) {
+        try {
+          await checkpoint.decrementCounters({ memoriesExtracted: removedL1 });
+        } catch (err) {
+          this.opts.logger?.warn(
+            `${TAG} Checkpoint decrement failed after L1 cleanup (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      if (removedL0 > 0) {
+        try {
+          const actual = await getActualCheckpointCounts({
+            dataDir: this.opts.baseDir,
+            vectorStore,
+            logger: this.opts.logger,
+          });
+          await checkpoint.recalibrateCounters({
+            l0ConversationsCount: actual.l0ConversationsCount,
+          });
+        } catch (err) {
+          this.opts.logger?.warn(
+            `${TAG} Checkpoint recalibration failed after L0 cleanup (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
 
       // ── Post-delete: audit summary ──

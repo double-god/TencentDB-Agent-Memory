@@ -332,6 +332,59 @@ export class CheckpointManager {
     this.logger.info(`[checkpoint] incrementScenesProcessed: scenes_processed=${cp.scenes_processed}`);
   }
 
+  async decrementCounters(delta: { memoriesExtracted?: number }): Promise<void> {
+    await this.mutate((cp) => {
+      const raw = delta.memoriesExtracted ?? 0;
+      const extracted = Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
+      if (extracted > 0) {
+        const prevTotal = cp.total_memories_extracted;
+        const prevPersona = cp.memories_since_last_persona;
+        cp.total_memories_extracted = Math.max(0, cp.total_memories_extracted - extracted);
+        cp.memories_since_last_persona = Math.max(0, cp.memories_since_last_persona - extracted);
+        if (cp.total_memories_extracted !== prevTotal || cp.memories_since_last_persona !== prevPersona) {
+          this.logger.info(
+            `[checkpoint] decrementCounters: total_memories_extracted ${prevTotal} -> ${cp.total_memories_extracted}, ` +
+            `memories_since_last_persona ${prevPersona} -> ${cp.memories_since_last_persona}`,
+          );
+        }
+      }
+    });
+  }
+
+  async recalibrateCounters(actual: {
+    totalMemoriesExtracted?: number;
+    l0ConversationsCount?: number;
+  }): Promise<void> {
+    await this.mutate((cp) => {
+      if (actual.totalMemoriesExtracted !== undefined) {
+        const prevTotal = cp.total_memories_extracted;
+        const prevPersona = cp.memories_since_last_persona;
+        const total = Number.isFinite(actual.totalMemoriesExtracted)
+          ? Math.max(0, Math.floor(actual.totalMemoriesExtracted))
+          : 0;
+        cp.total_memories_extracted = total;
+        cp.memories_since_last_persona = Math.min(cp.memories_since_last_persona, total);
+        if (cp.total_memories_extracted !== prevTotal || cp.memories_since_last_persona !== prevPersona) {
+          this.logger.info(
+            `[checkpoint] recalibrateCounters: total_memories_extracted ${prevTotal} -> ${cp.total_memories_extracted}, ` +
+            `memories_since_last_persona ${prevPersona} -> ${cp.memories_since_last_persona}`,
+          );
+        }
+      }
+      if (actual.l0ConversationsCount !== undefined) {
+        const prevL0 = cp.l0_conversations_count;
+        cp.l0_conversations_count = Number.isFinite(actual.l0ConversationsCount)
+          ? Math.max(0, Math.floor(actual.l0ConversationsCount))
+          : 0;
+        if (cp.l0_conversations_count !== prevL0) {
+          this.logger.info(
+            `[checkpoint] recalibrateCounters: l0_conversations_count ${prevL0} -> ${cp.l0_conversations_count}`,
+          );
+        }
+      }
+    });
+  }
+
   // ============================
   // Per-session helpers — runner state (L0/L1 owned)
   // ============================
@@ -449,9 +502,6 @@ export class CheckpointManager {
    *   - `{ maxTimestamp, messageCount }` to advance the cursor, or
    *   - `null` to leave the cursor unchanged (nothing captured).
    *
-   * L0 conversation count is also incremented inside the lock when messages
-   * are captured, removing the need for a separate `incrementL0ConversationCount()` call.
-   *
    * @param sessionKey   Per-session identifier
    * @param pluginStartTimestamp  Cold-start floor (used when no cursor exists yet)
    * @param fn  Async callback that performs the actual capture (recordConversation, etc.)
@@ -459,7 +509,7 @@ export class CheckpointManager {
   async captureAtomically(
     sessionKey: string,
     pluginStartTimestamp: number | undefined,
-    fn: (afterTimestamp: number) => Promise<{ maxTimestamp: number; messageCount: number } | null>,
+    fn: (afterTimestamp: number) => Promise<{ maxTimestamp: number; messageCount: number; isNewConversation?: boolean } | null>,
   ): Promise<void> {
     await this.mutate(async (cp) => {
       // Read the per-session cursor inside the lock
@@ -479,8 +529,9 @@ export class CheckpointManager {
         // Global stats (aggregate only — not used for filtering)
         cp.last_captured_timestamp = Math.max(cp.last_captured_timestamp, result.maxTimestamp);
         cp.total_processed += result.messageCount;
-        // Increment L0 conversation count (was a separate mutate() call before)
-        cp.l0_conversations_count += 1;
+        if (result.isNewConversation) {
+          cp.l0_conversations_count += 1;
+        }
       }
     });
   }

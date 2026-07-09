@@ -1336,19 +1336,23 @@ export class VectorStore implements IMemoryStore {
    * Get the total number of records in the store.
    */
   countL1(): number {
-    if (this.degraded) return 0;
     try {
-      const row = this.db
-        .prepare("SELECT COUNT(*) AS cnt FROM l1_records")
-        .get() as { cnt: number };
-      this.logger?.debug?.(`${TAG} [L1-count] total=${row.cnt}`);
-      return row.cnt;
+      return this.countL1Exact();
     } catch (err) {
       this.logger?.warn(
         `${TAG} count failed (non-fatal, returning 0): ${err instanceof Error ? err.message : String(err)}`,
       );
       return 0;
     }
+  }
+
+  countL1Exact(): number {
+    if (this.degraded) return 0;
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM l1_records")
+      .get() as { cnt: number };
+    this.logger?.debug?.(`${TAG} [L1-count] total=${row.cnt}`);
+    return row.cnt;
   }
 
   /**
@@ -1755,6 +1759,43 @@ export class VectorStore implements IMemoryStore {
         `${TAG} countL0 failed (non-fatal, returning 0): ${err instanceof Error ? err.message : String(err)}`,
       );
       return 0;
+    }
+  }
+
+  countL0Conversations(): number {
+    try {
+      return this.countL0ConversationsExact();
+    } catch (err) {
+      this.logger?.warn(
+        `${TAG} countL0Conversations failed (non-fatal, returning 0): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return 0;
+    }
+  }
+
+  countL0ConversationsExact(): number {
+    if (this.degraded) return 0;
+    const row = this.db.prepare(
+      "SELECT COUNT(DISTINCT COALESCE(NULLIF(session_id, ''), session_key)) AS cnt FROM l0_conversations",
+    ).get() as { cnt: number };
+    this.logger?.debug?.(`${TAG} [L0-conversation-count] total=${row.cnt}`);
+    return row.cnt;
+  }
+
+  hasL0Conversation(sessionKey: string, sessionId?: string): boolean {
+    if (this.degraded) return false;
+    try {
+      const key = (sessionId && sessionId.trim()) || sessionKey.trim();
+      if (!key) return false;
+      const row = this.db.prepare(
+        "SELECT 1 AS found FROM l0_conversations WHERE COALESCE(NULLIF(session_id, ''), session_key) = ? LIMIT 1",
+      ).get(key) as { found?: number } | undefined;
+      return Boolean(row?.found);
+    } catch (err) {
+      this.logger?.warn(
+        `${TAG} hasL0Conversation failed (non-fatal, returning false): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
     }
   }
 

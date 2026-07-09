@@ -37,6 +37,7 @@ import { PersonaTrigger } from "../core/persona/persona-trigger.js";
 import { PersonaGenerator } from "../core/persona/persona-generator.js";
 import { pullProfilesToLocal, syncLocalProfilesToStore } from "../core/profile/profile-sync.js";
 import type { Logger } from "../core/types.js";
+import { recalibrateCheckpointFromData } from "./checkpoint-recalibration.js";
 
 const TAG = "[memory-tdai] [pipeline-factory]";
 
@@ -695,6 +696,17 @@ export async function createPipeline(opts: PipelineFactoryOptions): Promise<Pipe
   // Initialize stores (once-async: reuses cached result if already initialized)
   const stores = await initStores(cfg, pluginDataDir, logger);
   const { vectorStore, embeddingService } = stores;
+  try {
+    await recalibrateCheckpointFromData({
+      dataDir: pluginDataDir,
+      vectorStore,
+      logger,
+    });
+  } catch (err) {
+    logger.warn(
+      `${TAG} Startup checkpoint recalibration failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 
   // Create pipeline manager
   const scheduler = createPipelineManager(cfg, logger, sessionFilter);
